@@ -15,6 +15,8 @@ import {
   PatchSubscriptionRequestSchema,
   ReadonlySummaryQuerySchema,
   type ReadonlySummaryResponse,
+  ReadonlyTelegramQuerySchema,
+  type ReadonlyTelegramResponse,
   RefreshesQuerySchema,
   type RefreshesListResponse,
   type ReviewDecisionResponse,
@@ -453,6 +455,11 @@ export function registerApiRoutes(
   app.get('/api/readonly/summary', async (req): Promise<ReadonlySummaryResponse> => {
     const query = parseWithSchema(ReadonlySummaryQuerySchema, req.query ?? {});
     return deps.repo.getReadonlySummary(query.limit);
+  });
+
+  app.get('/api/readonly/telegram', async (req): Promise<ReadonlyTelegramResponse> => {
+    const query = parseWithSchema(ReadonlyTelegramQuerySchema, req.query ?? {});
+    return deps.repo.getReadonlyTelegram(query);
   });
 
   // Fictional demo world control (touches ONLY fictional-world.json)

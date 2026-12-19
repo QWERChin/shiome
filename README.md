@@ -65,6 +65,14 @@ SHIOME_DATA_DIR="$(mktemp -d /tmp/shiome-nix.XXXXXX)" nix run path:.
 
 Shiome 自己管理订阅、调度和刷新进度，不依赖 Hermes 或模型在线。Hermes 可以只读查询 Shiome（`GET /api/readonly/summary`）。下载、转存、整理和阅读播放继续交给现有工具。
 
+### 核对 Telegram 旧进度
+
+在「订阅管理 → Telegram 频道 → 按消息核对」填入同一频道上次检查到的消息 ID，查看其后已收录的消息（填 `0` 查看全部）。首次同步的基线不算未读，所以交接时不能只看未读摘要。
+
+也可选取旧整理账本 `.organize-state.json`。浏览器按数字频道 ID 匹配，用 `checked_id` 查看后续消息，再用该查询全部已存消息比对等待、已受理、失败、跳过四类记录。文件不上传，不需要在服务端挂载旧目录。**未见**只表示 Shiome 没有对应命中，不证明文件没下载。核对不会访问 Telegram、改已读、推进进度或补交任务。
+
+只读客户端使用 `GET /api/readonly/telegram?query_id=7&after_id=120&limit=200`（虚构示例）。按消息 ID 升序返回严格大于 `after_id`（默认 0）的记录。将 `next_after_id` 传给下一页，直到它为 `null`；每页 1–200 条。先看最近刷新和筛选情况，分页游标不等于成功检查点。见[核对口径](docs/design.md#telegram-消息核对已决定)。
+
 ## 本地开发、构建与测试
 
 ```bash

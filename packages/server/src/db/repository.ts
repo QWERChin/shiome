@@ -23,6 +23,8 @@ import {
   type QueryView,
   type ReadonlyQueryStatus,
   type ReadonlySummaryResponse,
+  type ReadonlyTelegramQuery,
+  type ReadonlyTelegramResponse,
   type RefreshDone,
   RefreshDoneSchema,
   type RefreshError,
@@ -3668,6 +3670,85 @@ export class ShiomeRepository {
       total: totalRow.cnt,
       limit,
       offset,
+    };
+  }
+
+  getReadonlyTelegram(input: ReadonlyTelegramQuery): ReadonlyTelegramResponse {
+    const query = this.getQueryView(input.query_id);
+    if (
+      !query || query.retired_at !== null ||
+      query.source_id !== 'telegram' || query.kind !== 'channel'
+    ) {
+      throw new DomainNotFoundError('TELEGRAM_QUERY_NOT_FOUND', '未找到当前 Telegram 频道查询');
+    }
+
+    // Telegram entries use "<marked channel id>:<message id>". A username can
+    // change owners; never compare cursors across two different channels.
+    const hits = `FROM hits h
+       JOIN refs r ON r.id = h.ref_id
+       JOIN entries e ON e.id = r.entry_id AND e.source_id = 'telegram'`;
+    const channels = this.db.db
+      .prepare(
+        `SELECT DISTINCT substr(e.remote_id, 1, instr(e.remote_id, ':') - 1) AS id
+         ${hits} WHERE h.query_id = ? LIMIT 2`,
+      )
+      .all(query.id) as { id: string }[];
+    const channel = channels[0]?.id ?? null;
+    const configured = String(query.params.channel).trim();
+    if (
+      channels.length > 1 ||
+      (channel !== null && !/^-100\d+$/.test(channel)) ||
+      (channel !== null && configured.startsWith('-') && channel !== configured)
+    ) {
+      throw new DomainConflictError('TELEGRAM_CHANNEL_CONFLICT', '频道身份不唯一，不能按消息编号核对');
+    }
+
+    // Group before limiting: one post may reference multiple works and
+    // multiple posts may point at the same work, even on another source.
+    const rows = this.db.db
+      .prepare(
+        `SELECT CAST(substr(e.remote_id, instr(e.remote_id, ':') + 1) AS INTEGER) AS message_id,
+                MAX(json_extract(r.metadata_json, '$.has_media')) AS media,
+                MAX(w.baseline) AS baseline,
+                MAX(w.baseline = 0 AND w.read_at IS NULL) AS unread,
+                MAX(w.read_at IS NOT NULL) AS was_read
+         ${hits}
+         JOIN works w ON w.id = r.work_id
+         WHERE h.query_id = ? AND message_id > ?
+         GROUP BY e.id ORDER BY message_id LIMIT ?`,
+      )
+      .all(query.id, input.after_id, input.limit + 1) as Array<{
+        message_id: number;
+        media: number | null;
+        baseline: number;
+        unread: number;
+        was_read: number;
+      }>;
+
+    const checkpoint = query.checkpoint?.after_id;
+    const refresh = query.last_refresh;
+    return {
+      query_id: query.id,
+      channel_id: channel,
+      checkpoint_id:
+        typeof checkpoint === 'string' && /^\d+$/.test(checkpoint) &&
+        Number.isSafeInteger(Number(checkpoint)) ? Number(checkpoint) : null,
+      last_success_at: query.last_success_at,
+      last_refresh: refresh && {
+        id: refresh.id,
+        status: refresh.status,
+        batches: refresh.batches,
+        coverage: refresh.coverage,
+      },
+      filtered: Boolean(query.params.keyword) || query.params.include_text_only === false,
+      items: rows.slice(0, input.limit).map((row) => ({
+        message_id: row.message_id,
+        has_media: row.media === null ? null : Boolean(row.media),
+        has_baseline: Boolean(row.baseline),
+        has_unread: Boolean(row.unread),
+        has_read: Boolean(row.was_read),
+      })),
+      next_after_id: rows.length > input.limit ? rows[input.limit - 1]!.message_id : null,
     };
   }
 

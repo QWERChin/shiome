@@ -24,6 +24,7 @@ import {
   Trash2,
 } from 'lucide-vue-next';
 import { api, toFriendlyErrorMessage } from '../api/client';
+import TelegramCheck from '../components/TelegramCheck.vue';
 import { useShiome } from '../composables/useShiome';
 import {
   deriveQueryStatus,
@@ -601,6 +602,12 @@ function requestDelete(sub: SubscriptionView) {
                   </template>
                 </div>
               </div>
+
+              <TelegramCheck
+                v-if="query.source_id === 'telegram' && query.kind === 'channel' && query.retired_at === null"
+                :query="query"
+                :enabled="sub.enabled"
+              />
 
               <!-- Explicit Failure / Interrupted Callout Box -->
               <div

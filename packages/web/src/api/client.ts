@@ -12,6 +12,7 @@ import type {
   PatchSourceRequest,
   PatchSubscriptionRequest,
   ReadonlySummaryResponse,
+  ReadonlyTelegramResponse,
   RefreshesListResponse,
   RefreshStatus,
   ReviewDecisionResponse,
@@ -326,6 +327,11 @@ export const api = {
   getReadonlySummary(limit = 200): Promise<ReadonlySummaryResponse> {
     const qs = buildQueryString({ limit });
     return request<ReadonlySummaryResponse>(`/api/readonly/summary${qs}`);
+  },
+
+  getTelegramMessages(queryId: number, afterId: number, signal?: AbortSignal) {
+    const qs = buildQueryString({ query_id: queryId, after_id: afterId });
+    return request<ReadonlyTelegramResponse>(`/api/readonly/telegram${qs}`, { signal });
   },
 
   getDemoWorld(): Promise<DemoWorldStateResponse> {

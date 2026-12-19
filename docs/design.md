@@ -68,6 +68,14 @@ Telegram 的[用户客户端接口](https://core.telegram.org/api)不限定语�
 | [Telethon](https://docs.telethon.dev/en/stable/)（第三方 Python） | 已有[历史迭代离线样例](sources.md#telegram-客户端选型记录) | 在 TypeScript 后端之外还要交付 Python 运行环境，处理两端通信和生命周期 |
 | [TDLib](https://core.telegram.org/tdlib/getting-started)（Telegram 官方） | 客户端库负责网络、本地存储和数据一致性 | 需要维护原生库及 Node 绑定的版本配对，接入异步授权和更新流程 |
 
+### Telegram 消息核对（已决定）
+
+收件箱按作品合并，交接按频道和消息 ID 核对。只读接口从指定频道查询的命中出发，按消息归组后分页。一则消息引用多部作品只计一条；两则消息引用同一作品仍计两条。`has_baseline`、`has_unread`、`has_read` 分别表示至少一个关联作品当前有该状态，可能重叠，不反推首次采集批次。返回编号、媒体标志和查询状态，不返回正文、链接或账号。
+
+- 只比较已落库的命中。关键词、纯文字筛选、首次回溯窗口和失败时保存的部分批次都会影响范围。`checkpoint_id` 是上次成功检查点，`next_after_id` 只用于翻页。两次检查点之差不是消息数。
+- 旧账本只在浏览器内读取。用 `channels.*.chat_dir` 末尾的 `-c<频道裸 ID>` 匹配数字频道，不猜别名。各类消息 ID 分别去重；命中相册的待办按 `album_first_id` 统计组数，不视为已收齐。历史任务可以早于 `checked_id`，因此从零分页。查询命中不同频道、账本匹配不唯一或核对期间刷新批次变化时，停止比对。
+- 原账本仍记录任务进度。核对不创建订阅、不启动采集进程、不写入任务或阅读状态。没有账本也能独立运行。
+
 ## 设计提议
 
 优先验证内置 Telegram 频道和 E-Hentai 昨日榜。此前的 [Reader 离线检查](sources.md#首对来源核验)不能证明内置客户端已经可用。以下合并规则和[数据库模型](data-model.md)仍为草案，验证顺序见[首个实现计划](implementation-plan.md)。

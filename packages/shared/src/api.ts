@@ -477,6 +477,35 @@ export interface ReadonlySummaryResponse {
   };
 }
 
+// GET /api/readonly/telegram — message IDs, not merged work IDs.
+const decimalId = z.string().regex(/^(0|[1-9]\d*)$/).transform(Number);
+export const ReadonlyTelegramQuerySchema = z.object({
+  query_id: decimalId.pipe(z.number().int().positive().safe()),
+  after_id: decimalId.pipe(z.number().int().nonnegative().safe()).default('0'),
+  limit: decimalId.pipe(z.number().int().min(1).max(200)).default('200'),
+}).strict();
+export type ReadonlyTelegramQuery = z.infer<typeof ReadonlyTelegramQuerySchema>;
+
+export interface TelegramMessageStatus {
+  message_id: number;
+  has_media: boolean | null;
+  // A single message may refer to several works in different inbox states.
+  has_baseline: boolean;
+  has_unread: boolean;
+  has_read: boolean;
+}
+
+export interface ReadonlyTelegramResponse {
+  query_id: number;
+  channel_id: string | null;
+  checkpoint_id: number | null;
+  last_success_at: number | null;
+  last_refresh: Pick<RefreshSummary, 'id' | 'status' | 'batches' | 'coverage'> | null;
+  filtered: boolean;
+  items: TelegramMessageStatus[];
+  next_after_id: number | null;
+}
+
 // Fictional Demo World Control: GET /api/demo/world, PUT /api/demo/world
 export interface DemoStageInfo {
   stage: number;

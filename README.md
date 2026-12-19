@@ -63,7 +63,23 @@ SHIOME_DATA_DIR="$(mktemp -d /tmp/shiome-nix.XXXXXX)" nix run path:.
 
 你关注某个作者，也订阅了一个站点的周榜。同一部作品同时出现在两处，收件箱只显示一次，并注明两个命中原因。周榜下一次刷新失败时，旧结果仍然可见，页面显示上次成功时间，不能把这次失败算成“没有更新”。
 
-Shiome 自己管理订阅、调度和刷新进度，不依赖 Hermes 或模型在线。Hermes 可以只读查询 Shiome（`GET /api/readonly/summary`）。下载、转存、整理和阅读播放继续交给现有工具。
+Shiome 自己管理订阅、调度和刷新进度，不依赖 Hermes 或模型在线。下载、转存、整理和阅读播放继续交给现有工具。
+
+### 给 Agent 的只读接口
+
+与网页共用同一服务。下面的 GET 只读已保存的结果，不会访问来源、标记已读或启动下载。示例 ID 均为虚构。
+
+| 目的 | GET 路径 | 返回内容 |
+|---|---|---|
+| 发现支持的查询 | `/api/readonly/sources` | 非演练来源、查询类型、字段说明与暂停状态，不含账号 |
+| 检查订阅 | `/api/readonly/status` | 调度状态、全局计数、各查询的 ID、启停、周期、最近成功时间和检查范围，不含作品或实际查询条件 |
+| 排查某次检查 | `/api/readonly/status?query_id=7` | 指定查询状态和最近五次检查，错误只返回错误码 |
+| 查某个来源的作品 | `/api/readonly/inbox?source_id=suwayomi&filter=all&search=示例` | 按作品分页，只显示该来源中匹配条件的命中，支持用 `query_id` 收窄 |
+| 按频道消息计数 | `/api/readonly/telegram?query_id=7&after_id=120` | 消息编号、媒体标志和关联作品状态，见下节 |
+
+收件箱必填 `source_id`，不接受 Telegram。默认 `filter=unread`；`new` 含已读新增，`baseline` 是基线，另有 `read`、`all`。标题检索只匹配该命中的标题、系列名或原名，不搜索链接和同一作品的其他来源。`limit` 为 1–200（默认 50），`offset` 按作品数递增，直到达到 `total`。查询未启用、检查失败或仅有部分结果时，空页不能证明没有更新。
+
+原来的 `/api/readonly/summary` 和 `/api/inbox` 供完整视图使用，可能附带其他来源的命中。不要把完整响应直接传给模型。
 
 ### 核对 Telegram 旧进度
 

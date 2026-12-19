@@ -477,10 +477,50 @@ export interface ReadonlySummaryResponse {
   };
 }
 
-// GET /api/readonly/telegram — message IDs, not merged work IDs.
 const decimalId = z.string().regex(/^(0|[1-9]\d*)$/).transform(Number);
+const queryId = decimalId.pipe(z.number().int().positive().safe());
+
+// Agent views deliberately omit account names, live query parameters and raw hits.
+export interface ReadonlySourcesResponse {
+  sources: {
+    paused: boolean;
+    descriptor: Pick<SourceDescriptor, 'id' | 'name' | 'description' | 'queries'>;
+  }[];
+}
+
+export const ReadonlyStatusQuerySchema = z.object({ query_id: queryId.optional() }).strict();
+export type ReadonlyRefresh = Pick<RefreshSummary,
+  'query_id' | 'started_at' | 'status' | 'coverage' | 'scanned' | 'error_code'
+>;
+export interface ReadonlyStatusResponse {
+  scheduler_running: boolean;
+  counts: InboxCounts;
+  queries: (Omit<ReadonlyQueryStatus, 'subscription_name' | 'last_refresh'> & {
+    interval_s: number;
+    next_due_at: number;
+    last_refresh: ReadonlyRefresh | null;
+  })[];
+  recent_checks: ReadonlyRefresh[];
+}
+
+export const ReadonlyInboxQuerySchema = z.object({
+  source_id: z.string().trim().min(1),
+  query_id: queryId.optional(),
+  filter: InboxFilterSchema.default('unread'),
+  search: z.string().trim().min(1).max(200).optional(),
+  limit: decimalId.pipe(z.number().int().min(1).max(200)).default('50'),
+  offset: decimalId.pipe(z.number().int().nonnegative().safe()).default('0'),
+}).strict();
+export type ReadonlyInboxQuery = z.infer<typeof ReadonlyInboxQuerySchema>;
+export interface ReadonlyInboxResponse extends Pick<InboxResponse, 'limit' | 'offset' | 'total'> {
+  items: (Pick<WorkView, 'id' | 'baseline' | 'is_unread'> & {
+    hits: Pick<WorkHitView, 'query_id' | 'source_id' | 'title' | 'entry_published' | 'metadata'>[];
+  })[];
+}
+
+// GET /api/readonly/telegram — message IDs, not merged work IDs.
 export const ReadonlyTelegramQuerySchema = z.object({
-  query_id: decimalId.pipe(z.number().int().positive().safe()),
+  query_id: queryId,
   after_id: decimalId.pipe(z.number().int().nonnegative().safe()).default('0'),
   limit: decimalId.pipe(z.number().int().min(1).max(200)).default('200'),
 }).strict();

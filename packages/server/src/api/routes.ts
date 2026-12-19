@@ -13,6 +13,11 @@ import {
   type MarkWorksReadResponse,
   PatchSourceRequestSchema,
   PatchSubscriptionRequestSchema,
+  ReadonlyInboxQuerySchema,
+  type ReadonlyInboxResponse,
+  type ReadonlySourcesResponse,
+  ReadonlyStatusQuerySchema,
+  type ReadonlyStatusResponse,
   ReadonlySummaryQuerySchema,
   type ReadonlySummaryResponse,
   ReadonlyTelegramQuerySchema,
@@ -451,7 +456,25 @@ export function registerApiRoutes(
     };
   });
 
-  // Read-only external summary (for Hermes or external read-only clients)
+  app.get('/api/readonly/sources', async (): Promise<ReadonlySourcesResponse> => ({
+    sources: deps.getDescriptors()
+      .filter((source) => !source.is_fictional)
+      .map(({ id, name, description, queries }) => ({
+        paused: deps.repo.getSourceState(id).paused,
+        descriptor: { id, name, description, queries },
+      })),
+  }));
+
+  app.get('/api/readonly/status', async (req): Promise<ReadonlyStatusResponse> => {
+    const { query_id } = parseWithSchema(ReadonlyStatusQuerySchema, req.query ?? {});
+    return deps.repo.getReadonlyStatus(deps.scheduler.isRunning(), query_id);
+  });
+
+  app.get('/api/readonly/inbox', async (req): Promise<ReadonlyInboxResponse> => {
+    const query = parseWithSchema(ReadonlyInboxQuerySchema, req.query ?? {});
+    return deps.repo.listReadonlyInbox(query);
+  });
+
   app.get('/api/readonly/summary', async (req): Promise<ReadonlySummaryResponse> => {
     const query = parseWithSchema(ReadonlySummaryQuerySchema, req.query ?? {});
     return deps.repo.getReadonlySummary(query.limit);

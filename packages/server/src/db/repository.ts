@@ -21,7 +21,11 @@ import {
   PatchSubscriptionRequestSchema,
   type QueryInput,
   type QueryView,
+  type ReadonlyInboxQuery,
+  type ReadonlyInboxResponse,
   type ReadonlyQueryStatus,
+  type ReadonlyRefresh,
+  type ReadonlyStatusResponse,
   type ReadonlySummaryResponse,
   type ReadonlyTelegramQuery,
   type ReadonlyTelegramResponse,
@@ -3671,6 +3675,139 @@ export class ShiomeRepository {
       limit,
       offset,
     };
+  }
+
+  getReadonlyStatus(schedulerRunning: boolean, queryId?: number): ReadonlyStatusResponse {
+    const project = (r: RefreshSummary): ReadonlyRefresh => ({
+      query_id: r.query_id,
+      started_at: r.started_at,
+      status: r.status,
+      coverage: r.coverage,
+      scanned: r.scanned,
+      error_code: r.error_code,
+    });
+    const queries = this.listSubscriptions().flatMap((sub) =>
+      sub.queries
+        .filter((q) => queryId === undefined || q.id === queryId)
+        .map((q) => ({
+          query_id: q.id,
+          subscription_id: sub.id,
+          source_id: q.source_id,
+          kind: q.kind,
+          enabled: sub.enabled,
+          interval_s: sub.interval_s,
+          source_paused: q.source_paused,
+          auth_status: q.auth_status,
+          last_success_at: q.last_success_at,
+          next_due_at: q.next_due_at,
+          not_before: q.effective_not_before,
+          last_refresh: q.last_refresh && project(q.last_refresh),
+        })),
+    );
+    if (queryId !== undefined && !queries.length) {
+      throw new DomainNotFoundError('QUERY_NOT_FOUND', '未找到当前查询');
+    }
+    return {
+      scheduler_running: schedulerRunning,
+      counts: this.getInboxCounts(),
+      queries,
+      recent_checks: queryId === undefined
+        ? []
+        : this.listRefreshes({ query_id: queryId, limit: 5 }).refreshes.map(project),
+    };
+  }
+
+  listReadonlyInbox(input: ReadonlyInboxQuery): ReadonlyInboxResponse {
+    const { source_id, query_id, filter, search, limit, offset } = input;
+    if (source_id === 'telegram') {
+      throw new DomainValidationError('USE_TELEGRAM_VIEW', '频道消息请使用 /api/readonly/telegram');
+    }
+    if (!this.findDescriptor(source_id)) {
+      throw new DomainNotFoundError('SOURCE_NOT_FOUND', '未找到来源');
+    }
+    if (query_id !== undefined) {
+      const q = this.getQueryRow(query_id);
+      if (!q || q.retired_at !== null || q.source_id !== source_id) {
+        throw new DomainNotFoundError('QUERY_NOT_FOUND', '未找到此来源的当前查询');
+      }
+    }
+
+    // The regular inbox searches whole works. Here the source, query AND
+    // title must match the same hit, before counting or paging distinct works.
+    const { whereClauses, params } = this.buildInboxFilterSql({ filter });
+    whereClauses.push('q.retired_at IS NULL', 'q.source_id = ?');
+    params.push(source_id);
+    if (query_id !== undefined) {
+      whereClauses.push('q.id = ?');
+      params.push(query_id);
+    }
+    if (search) {
+      whereClauses.push(`(
+        instr(lower(r.title), lower(?)) > 0 OR
+        (json_type(r.metadata_json, '$.series_title') = 'text' AND
+         instr(lower(json_extract(r.metadata_json, '$.series_title')), lower(?)) > 0) OR
+        (json_type(r.metadata_json, '$.original_title') = 'text' AND
+         instr(lower(json_extract(r.metadata_json, '$.original_title')), lower(?)) > 0)
+      )`);
+      params.push(search, search, search);
+    }
+    const from = `FROM hits h
+      JOIN queries q ON q.id = h.query_id
+      JOIN refs r ON r.id = h.ref_id
+      JOIN entries e ON e.id = r.entry_id AND e.source_id = q.source_id
+      JOIN works w ON w.id = r.work_id
+      WHERE ${whereClauses.join(' AND ')}`;
+    const { total } = this.db.db
+      .prepare(`SELECT COUNT(DISTINCT w.id) AS total ${from}`)
+      .get(...params) as { total: number };
+    const rows = this.db.db.prepare(
+      `WITH matched AS (
+         SELECT w.id, w.first_seen_at, w.baseline, w.read_at, h.query_id, h.ref_id ${from}
+       ), page AS (
+         SELECT id FROM matched GROUP BY id ORDER BY first_seen_at DESC, id DESC LIMIT ? OFFSET ?
+       )
+       SELECT m.id, m.baseline, m.read_at, m.query_id, r.title, r.metadata_json, e.published
+       FROM page p JOIN matched m ON m.id = p.id
+       JOIN refs r ON r.id = m.ref_id
+       JOIN entries e ON e.id = r.entry_id
+       ORDER BY m.first_seen_at DESC, m.id DESC, m.query_id, m.ref_id`,
+    ).all(...params, limit, offset) as Array<{
+      id: number;
+      baseline: number;
+      read_at: number | null;
+      query_id: number;
+      title: string;
+      metadata_json: string | null;
+      published: string | null;
+    }>;
+
+    const items: ReadonlyInboxResponse['items'] = [];
+    for (const row of rows) {
+      let item = items.at(-1);
+      if (item?.id !== row.id) {
+        item = {
+          id: row.id,
+          baseline: Boolean(row.baseline),
+          is_unread: !row.baseline && row.read_at === null,
+          hits: [],
+        };
+        items.push(item);
+      }
+      const raw = parseJsonObject(row.metadata_json);
+      const metadata: JsonObject = {};
+      for (const key of ['series_title', 'original_title', 'unit_kind', 'chapter', 'volume', 'language', 'rank']) {
+        const value = raw?.[key];
+        if (typeof value === 'string' || typeof value === 'number') metadata[key] = value;
+      }
+      item.hits.push({
+        query_id: row.query_id,
+        source_id,
+        title: row.title,
+        entry_published: row.published,
+        metadata,
+      });
+    }
+    return { items, total, limit, offset };
   }
 
   getReadonlyTelegram(input: ReadonlyTelegramQuery): ReadonlyTelegramResponse {

@@ -3,7 +3,11 @@ import type { FastifyInstance } from 'fastify';
 import type { SourceDescriptor } from '@shiome/shared';
 import { BUILTIN_SOURCES } from '@shiome/sources';
 import { createFastifyServer } from './api/server.js';
-import { ShiomeDatabase, ShiomeRepository } from './db/index.js';
+import {
+  ShiomeDatabase,
+  ShiomeRepository,
+  type ShiomeRepositoryOptions,
+} from './db/index.js';
 import { InstanceLock } from './lock.js';
 import {
   SourceProcessPool,
@@ -21,6 +25,7 @@ export interface ShiomeAppOptions {
   extraDescriptors?: readonly SourceDescriptor[];
   enableTestSources?: boolean;
   worldPath?: string;
+  repositoryOptions?: ShiomeRepositoryOptions;
   poolOptions?: Partial<
     Omit<SourceProcessPoolOptions, 'stateDir' | 'getDescriptors' | 'repo'>
   >;
@@ -126,7 +131,11 @@ export async function createShiomeApp(
     const getDescriptors = (): readonly SourceDescriptor[] => descriptors;
 
     // 3. Initialize repository, process pool, and scheduler (NEVER spawns workers on empty DB)
-    const repo = new ShiomeRepository(db, getDescriptors);
+    const repo = new ShiomeRepository(
+      db,
+      getDescriptors,
+      options.repositoryOptions,
+    );
     pool = new SourceProcessPool({
       stateDir,
       getDescriptors,
@@ -250,11 +259,13 @@ export async function createShiomeApp(
 
 export { InstanceLock, InstanceLockError } from './lock.js';
 export {
+  DEFAULT_MAX_TELEGRAM_RAW_MESSAGES_PER_QUERY,
   ShiomeDatabase,
   ShiomeRepository,
   DomainValidationError,
   DomainNotFoundError,
   DomainConflictError,
+  type ShiomeRepositoryOptions,
 } from './db/index.js';
 export {
   SourceProcessPool,

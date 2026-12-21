@@ -5,6 +5,7 @@ export {
   DomainValidationError,
 } from './errors.js';
 export {
+  DEFAULT_MAX_TELEGRAM_RAW_MESSAGES_PER_QUERY,
   ShiomeRepository,
   type ClaimRefreshResult,
   type CommitBatchResult,
@@ -18,6 +19,7 @@ export {
   type RefreshEligibilityResult,
   type RefreshRejectOutcome,
   type SetSourcePausedResult,
+  type ShiomeRepositoryOptions,
   type SourceStateRecord,
   type UpdateSubscriptionResult,
 } from './repository.js';

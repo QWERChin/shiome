@@ -230,11 +230,31 @@ export const EntryItemSchema = z.object({
 });
 export type EntryItem = z.infer<typeof EntryItemSchema>;
 
+export const TelegramRawWebpageSchema = z.object({
+  type: z.literal('webpage'),
+  url: NonBlankStringSchema,
+  title: z.string().nullable(),
+});
+export type TelegramRawWebpage = z.infer<typeof TelegramRawWebpageSchema>;
+
+export const TelegramRawMessageBatchItemSchema = z.object({
+  channel_id: NonBlankStringSchema,
+  message_id: z.number().int().positive().safe(),
+  date: NonBlankStringSchema,
+  text: z.string(),
+  hidden_links: z.array(z.string()),
+  media: TelegramRawWebpageSchema.nullable(),
+});
+export type TelegramRawMessageBatchItem = z.infer<
+  typeof TelegramRawMessageBatchItemSchema
+>;
+
 export const PageBatchSchema = z.object({
   type: z.literal('page'),
   number: z.number().int().min(1),
   scanned: z.number().int().min(0),
   items: z.array(EntryItemSchema),
+  telegram_raw_messages: z.array(TelegramRawMessageBatchItemSchema).optional(),
 });
 export type PageBatch = z.infer<typeof PageBatchSchema>;
 export type PageBatchInput = Omit<PageBatch, 'type'> & { type?: 'page' };

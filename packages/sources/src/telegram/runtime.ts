@@ -12,6 +12,7 @@ import {
   type SourceContextBase,
   type SourceRefreshContext,
   type SourceRuntime,
+  type TelegramRawMessageBatchItem,
 } from '@shiome/shared';
 import { tl } from '@mtcute/core';
 import { LocalCredentialStore, redactError } from '../shared/credentials.js';
@@ -32,7 +33,11 @@ import {
   TELEGRAM_SOURCE_ID,
   parseTelegramChannelIdentifier,
 } from './descriptor.js';
-import { parseTelegramMessage } from './parser.js';
+import {
+  extractTelegramRawMessage,
+  extractTelegramSignals,
+  parseTelegramSignals,
+} from './parser.js';
 
 const DEFAULT_AUTH_TTL_MS = 5 * 60 * 1000;
 const API_HASH_RE = /^[0-9a-f]{32}$/i;
@@ -1277,6 +1282,7 @@ export class TelegramSourceRuntime implements SourceRuntime {
         let pageMinId: number | null = null;
         let pageMaxId: number | null = null;
         const items: EntryItem[] = [];
+        const rawMessages: TelegramRawMessageBatchItem[] = [];
 
         for (const msg of messages) {
           if (pageMinId === null || msg.id < pageMinId) {
@@ -1285,7 +1291,15 @@ export class TelegramSourceRuntime implements SourceRuntime {
           if (pageMaxId === null || msg.id > pageMaxId) {
             pageMaxId = msg.id;
           }
-          const entry = parseTelegramMessage(msg, {
+          const signals = extractTelegramSignals(msg);
+          const rawMessage = extractTelegramRawMessage(
+            signals,
+            resolved.markedId,
+          );
+          if (rawMessage) {
+            rawMessages.push(rawMessage);
+          }
+          const entry = parseTelegramSignals(signals, {
             markedChannelId: resolved.markedId,
             channelUsername: resolved.username,
             includeTextOnly,
@@ -1323,6 +1337,9 @@ export class TelegramSourceRuntime implements SourceRuntime {
           number: pageIdx + 1,
           scanned: messages.length,
           items,
+          ...(rawMessages.length > 0
+            ? { telegram_raw_messages: rawMessages }
+            : {}),
         });
 
         if (messages.length === 0) {

@@ -52,8 +52,10 @@ export {
 } from './client.js';
 
 export {
+  extractTelegramRawMessage,
   extractTelegramSignals,
   parseTelegramMessage,
+  parseTelegramSignals,
   type ExtractedTelegramSignals,
   type TelegramMatchKind,
   type TelegramMessageParseOptions,

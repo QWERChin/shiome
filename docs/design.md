@@ -75,6 +75,7 @@ Telegram 的[用户客户端接口](https://core.telegram.org/api)不限定语�
 - 只比较已落库的命中。关键词、纯文字筛选、首次回溯窗口和失败时保存的部分批次都会影响范围。`checkpoint_id` 是上次成功检查点，`next_after_id` 只用于翻页。两次检查点之差不是消息数。
 - 旧账本只在浏览器内读取。用 `channels.*.chat_dir` 末尾的 `-c<频道裸 ID>` 匹配数字频道，不猜别名。各类消息 ID 分别去重；命中相册的待办按 `album_first_id` 统计组数，不视为已收齐。历史任务可以早于 `checked_id`，因此从零分页。查询命中不同频道、账本匹配不唯一或核对期间刷新批次变化时，停止比对。
 - 原账本仍记录任务进度。核对不创建订阅、不启动采集进程、不写入任务或阅读状态。没有账本也能独立运行。
+- 私网内部消费者如需复用 Shiome 已采集的频道原文、隐藏链接与网页预览，经受私网 socket 校验保护的 `GET /api/internal/telegram/messages` 按 `query_id` 与 `after_id` 升序分页读取独立表 `telegram_raw_messages`（每查询保留最近 5000 条，编辑重扫幂等覆盖）；不改动 `parseTelegramMessage()`、`work_keys` 与面向模型的 `/api/readonly/*`。
 
 ## 设计提议
 

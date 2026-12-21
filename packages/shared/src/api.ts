@@ -546,6 +546,40 @@ export interface ReadonlyTelegramResponse {
   next_after_id: number | null;
 }
 
+// GET /api/internal/telegram/messages — private-network-only raw message cursor
+export const InternalTelegramMessagesQuerySchema = z.object({
+  query_id: queryId,
+  after_id: decimalId.pipe(z.number().int().nonnegative().safe()).default('0'),
+  limit: decimalId.pipe(z.number().int().min(1).max(500)).default('100'),
+}).strict();
+export type InternalTelegramMessagesQuery = z.infer<
+  typeof InternalTelegramMessagesQuerySchema
+>;
+
+export interface InternalTelegramWebpageMedia {
+  type: 'webpage';
+  url: string;
+  title: string | null;
+}
+
+export interface InternalTelegramMessageItem {
+  id: number;
+  date: string;
+  text: string;
+  hidden_links: string[];
+  media: InternalTelegramWebpageMedia | null;
+}
+
+export interface InternalTelegramMessagesResponse {
+  query_id: number;
+  channel_id: string | null;
+  after_id: number;
+  checkpoint_id: number | null;
+  has_more: boolean;
+  next_after_id: number;
+  messages: InternalTelegramMessageItem[];
+}
+
 // Fictional Demo World Control: GET /api/demo/world, PUT /api/demo/world
 export interface DemoStageInfo {
   stage: number;

@@ -12,6 +12,8 @@ import {
   type InboxFilter,
   type InboxQuery,
   type InboxResponse,
+  type InternalTelegramMessagesQuery,
+  type InternalTelegramMessagesResponse,
   type JsonObject,
   type MarkWorksReadRequest,
   MarkWorksReadRequestSchema,
@@ -242,6 +244,18 @@ function parseJsonObject(raw: string | null): JsonObject | null {
     return null;
   } catch {
     return null;
+  }
+}
+
+function parseStringArrayJson(raw: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter((item): item is string => typeof item === 'string');
+    }
+    return [];
+  } catch {
+    return [];
   }
 }
 
@@ -516,16 +530,31 @@ function compareReviewRefs(
   return { matched, conflicting };
 }
 
+export const DEFAULT_MAX_TELEGRAM_RAW_MESSAGES_PER_QUERY = 5000;
+
+export interface ShiomeRepositoryOptions {
+  maxTelegramRawMessagesPerQuery?: number;
+}
+
 export class ShiomeRepository {
   readonly db: ShiomeDatabase;
   private readonly getDescriptors: () => readonly SourceDescriptor[];
+  private readonly maxTelegramRawMessagesPerQuery: number;
 
   constructor(
     db: ShiomeDatabase,
     getDescriptors: () => readonly SourceDescriptor[],
+    options?: ShiomeRepositoryOptions,
   ) {
     this.db = db;
     this.getDescriptors = getDescriptors;
+    const rawLimit =
+      options?.maxTelegramRawMessagesPerQuery ??
+      DEFAULT_MAX_TELEGRAM_RAW_MESSAGES_PER_QUERY;
+    this.maxTelegramRawMessagesPerQuery =
+      Number.isInteger(rawLimit) && rawLimit > 0
+        ? rawLimit
+        : DEFAULT_MAX_TELEGRAM_RAW_MESSAGES_PER_QUERY;
     this.pruneNoisyPendingTitleReviews();
   }
 
@@ -1507,6 +1536,11 @@ export class ShiomeRepository {
 
         this.db.db
           .prepare(`DELETE FROM hits WHERE query_id IN (${placeholders})`)
+          .run(...queryIds);
+        this.db.db
+          .prepare(
+            `DELETE FROM telegram_raw_messages WHERE query_id IN (${placeholders})`,
+          )
           .run(...queryIds);
         this.db.db
           .prepare(`DELETE FROM refreshes WHERE query_id IN (${placeholders})`)
@@ -2646,6 +2680,59 @@ export class ShiomeRepository {
             }
           }
         }
+      }
+
+      if (
+        ctx.source_id === 'telegram' &&
+        validBatch.telegram_raw_messages &&
+        validBatch.telegram_raw_messages.length > 0
+      ) {
+        const upsertTelegramRaw = this.db.db.prepare(
+          `INSERT INTO telegram_raw_messages (
+             query_id, channel_id, message_id, date_iso,
+             raw_text, hidden_links_json, webpage_url, webpage_title, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(query_id, message_id) DO UPDATE SET
+             channel_id = excluded.channel_id,
+             date_iso = excluded.date_iso,
+             raw_text = excluded.raw_text,
+             hidden_links_json = excluded.hidden_links_json,
+             webpage_url = excluded.webpage_url,
+             webpage_title = excluded.webpage_title,
+             updated_at = excluded.updated_at`,
+        );
+
+        for (const rawMsg of validBatch.telegram_raw_messages) {
+          upsertTelegramRaw.run(
+            ctx.query_id,
+            rawMsg.channel_id,
+            rawMsg.message_id,
+            rawMsg.date,
+            rawMsg.text,
+            JSON.stringify(rawMsg.hidden_links),
+            rawMsg.media?.url ?? null,
+            rawMsg.media?.title ?? null,
+            now,
+          );
+        }
+
+        this.db.db
+          .prepare(
+            `DELETE FROM telegram_raw_messages
+             WHERE query_id = ?
+               AND message_id < (
+                 SELECT message_id
+                 FROM telegram_raw_messages
+                 WHERE query_id = ?
+                 ORDER BY message_id DESC
+                 LIMIT 1 OFFSET ?
+               )`,
+          )
+          .run(
+            ctx.query_id,
+            ctx.query_id,
+            this.maxTelegramRawMessagesPerQuery - 1,
+          );
       }
 
       const nextBatches = ctx.batches + 1;
@@ -3886,6 +3973,108 @@ export class ShiomeRepository {
         has_read: Boolean(row.was_read),
       })),
       next_after_id: rows.length > input.limit ? rows[input.limit - 1]!.message_id : null,
+    };
+  }
+
+  getInternalTelegramMessages(
+    input: InternalTelegramMessagesQuery,
+  ): InternalTelegramMessagesResponse {
+    const query = this.getQueryView(input.query_id);
+    if (
+      !query ||
+      query.retired_at !== null ||
+      query.source_id !== 'telegram' ||
+      query.kind !== 'channel'
+    ) {
+      throw new DomainNotFoundError(
+        'TELEGRAM_QUERY_NOT_FOUND',
+        '未找到当前 Telegram 频道查询',
+      );
+    }
+
+    const channels = this.db.db
+      .prepare(
+        `SELECT channel_id AS id FROM (
+           SELECT DISTINCT channel_id
+           FROM telegram_raw_messages
+           WHERE query_id = ?
+           UNION
+           SELECT DISTINCT substr(e.remote_id, 1, instr(e.remote_id, ':') - 1) AS channel_id
+           FROM hits h
+           JOIN refs r ON r.id = h.ref_id
+           JOIN entries e ON e.id = r.entry_id AND e.source_id = 'telegram'
+           WHERE h.query_id = ?
+         ) LIMIT 2`,
+      )
+      .all(query.id, query.id) as Array<{ id: string }>;
+
+    const channel = channels[0]?.id ?? null;
+    const configured = String(query.params.channel).trim();
+    if (
+      channels.length > 1 ||
+      (channel !== null && !/^-100\d+$/.test(channel)) ||
+      (channel !== null && configured.startsWith('-') && channel !== configured)
+    ) {
+      throw new DomainConflictError(
+        'TELEGRAM_CHANNEL_CONFLICT',
+        '频道身份不唯一，不能按消息编号读取',
+      );
+    }
+
+    const rows = this.db.db
+      .prepare(
+        `SELECT message_id, date_iso, raw_text, hidden_links_json,
+                webpage_url, webpage_title
+         FROM telegram_raw_messages
+         WHERE query_id = ? AND message_id > ?
+         ORDER BY message_id ASC
+         LIMIT ?`,
+      )
+      .all(query.id, input.after_id, input.limit + 1) as Array<{
+        message_id: number;
+        date_iso: string;
+        raw_text: string;
+        hidden_links_json: string;
+        webpage_url: string | null;
+        webpage_title: string | null;
+      }>;
+
+    const hasMore = rows.length > input.limit;
+    const pageRows = rows.slice(0, input.limit);
+    const nextAfterId =
+      pageRows.length > 0
+        ? pageRows[pageRows.length - 1]!.message_id
+        : input.after_id;
+
+    const checkpoint = query.checkpoint?.after_id;
+    const checkpointId =
+      typeof checkpoint === 'string' &&
+      /^\d+$/.test(checkpoint) &&
+      Number.isSafeInteger(Number(checkpoint))
+        ? Number(checkpoint)
+        : null;
+
+    return {
+      query_id: query.id,
+      channel_id: channel,
+      after_id: input.after_id,
+      checkpoint_id: checkpointId,
+      has_more: hasMore,
+      next_after_id: nextAfterId,
+      messages: pageRows.map((row) => ({
+        id: row.message_id,
+        date: row.date_iso,
+        text: row.raw_text,
+        hidden_links: parseStringArrayJson(row.hidden_links_json),
+        media:
+          row.webpage_url !== null
+            ? {
+                type: 'webpage',
+                url: row.webpage_url,
+                title: row.webpage_title,
+              }
+            : null,
+      })),
     };
   }
 

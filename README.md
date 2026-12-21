@@ -89,6 +89,8 @@ Shiome 自己管理订阅、调度和刷新进度，不依赖 Hermes 或模型�
 
 只读客户端使用 `GET /api/readonly/telegram?query_id=7&after_id=120&limit=200`（虚构示例）。按消息 ID 升序返回严格大于 `after_id`（默认 0）的记录。将 `next_after_id` 传给下一页，直到它为 `null`；每页 1–200 条。先看最近刷新和筛选情况，分页游标不等于成功检查点。见[核对口径](docs/design.md#telegram-消息核对已决定)。
 
+对于需要完整原文与隐藏链接的私网内部消费者，另提供私网限定的 `GET /api/internal/telegram/messages?query_id=7&after_id=120&limit=100`（`limit` 1–500，默认 100；按 `message_id` 升序返回原始正文、`hidden_links` 与网页预览 `media`，并受与账号授权相同的私网 socket 校验保护，非私网返回 `403 AUTH_PRIVATE_NETWORK_ONLY`）。该原始表与 `/api/readonly/*` 及 `work_keys` 严格隔离，不会向只读摘要或强标识泄漏原站 token 与完整正文。
+
 ## 本地开发、构建与测试
 
 ```bash

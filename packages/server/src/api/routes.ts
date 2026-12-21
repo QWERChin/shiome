@@ -9,6 +9,8 @@ import {
   type HealthResponse,
   InboxQuerySchema,
   type InboxResponse,
+  InternalTelegramMessagesQuerySchema,
+  type InternalTelegramMessagesResponse,
   MarkWorksReadRequestSchema,
   type MarkWorksReadResponse,
   PatchSourceRequestSchema,
@@ -484,6 +486,19 @@ export function registerApiRoutes(
     const query = parseWithSchema(ReadonlyTelegramQuerySchema, req.query ?? {});
     return deps.repo.getReadonlyTelegram(query);
   });
+
+  // Private-network-only internal Telegram raw-message cursor (never exposed via /api/readonly/*)
+  app.get(
+    '/api/internal/telegram/messages',
+    { onRequest: enforcePrivateNetworkAuth },
+    async (req): Promise<InternalTelegramMessagesResponse> => {
+      const query = parseWithSchema(
+        InternalTelegramMessagesQuerySchema,
+        req.query ?? {},
+      );
+      return deps.repo.getInternalTelegramMessages(query);
+    },
+  );
 
   // Fictional demo world control (touches ONLY fictional-world.json)
   app.get('/api/demo/world', async (): Promise<DemoWorldStateResponse> => {

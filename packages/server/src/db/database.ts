@@ -105,6 +105,19 @@ CREATE TABLE IF NOT EXISTS reviews (
   PRIMARY KEY (left_ref, right_ref)
 );
 
+CREATE TABLE IF NOT EXISTS telegram_raw_messages (
+  query_id INTEGER NOT NULL REFERENCES queries(id) ON DELETE CASCADE,
+  channel_id TEXT NOT NULL,
+  message_id INTEGER NOT NULL CHECK (message_id > 0),
+  date_iso TEXT NOT NULL,
+  raw_text TEXT NOT NULL,
+  hidden_links_json TEXT NOT NULL DEFAULT '[]',
+  webpage_url TEXT,
+  webpage_title TEXT,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (query_id, message_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_queries_subscription_id ON queries(subscription_id);
 CREATE INDEX IF NOT EXISTS idx_queries_source_id ON queries(source_id);
 CREATE INDEX IF NOT EXISTS idx_refs_work_id ON refs(work_id);
@@ -113,6 +126,8 @@ CREATE INDEX IF NOT EXISTS idx_work_keys_work_id ON work_keys(work_id);
 CREATE INDEX IF NOT EXISTS idx_hits_ref_id ON hits(ref_id);
 CREATE INDEX IF NOT EXISTS idx_refreshes_query_id_desc ON refreshes(query_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_reviews_status ON reviews(status);
+CREATE INDEX IF NOT EXISTS idx_telegram_raw_messages_query_channel
+  ON telegram_raw_messages(query_id, channel_id);
 `;
 
 export class ShiomeDatabase {

@@ -1,4 +1,9 @@
-import type { EntryItem, JsonObject, RefItem } from '@shiome/shared';
+import type {
+  EntryItem,
+  JsonObject,
+  RefItem,
+  TelegramRawMessageBatchItem,
+} from '@shiome/shared';
 import type { Message } from '@mtcute/core';
 import { extractMessageReferences } from '../shared/keys.js';
 
@@ -186,18 +191,47 @@ export function extractTelegramSignals(msg: Message): ExtractedTelegramSignals {
 }
 
 /**
- * Converts a mtcute `Message` into a Shiome `EntryItem` (or `null` if skipped/filtered).
- * - Preserves pure-text messages (`includeTextOnly: true` by default).
- * - Extracts hidden links, plain URLs, webpage previews, inline buttons, tags, and rating clues.
- * - Strictly separates direct strong keys (`ref.key`) from relay URLs (`metadata.relay_urls`).
- * - Keeps `ref.id = 'main'` stable for single-work / no-key posts so subsequent edits adding a link merge cleanly.
+ * Extracts a raw Telegram message record for private-network internal consumers.
+ * Preserves full untruncated text, hidden text_link URLs, and webpage preview metadata
+ * without mutating or leaking into `parseTelegramMessage()` / `work_keys` / `/api/readonly/*`.
  */
-export function parseTelegramMessage(
-  msg: Message,
+export function extractTelegramRawMessage(
+  signals: ExtractedTelegramSignals,
+  markedChannelId: string,
+): TelegramRawMessageBatchItem | null {
+  if (signals.isService) {
+    return null;
+  }
+  const webpageUrl = signals.webpageUrls[0]?.trim() ?? '';
+  const webpageTitle =
+    signals.webpageTitle !== null && signals.webpageTitle.length > 0
+      ? signals.webpageTitle
+      : null;
+
+  return {
+    channel_id: markedChannelId,
+    message_id: signals.id,
+    date: signals.date.toISOString(),
+    text: signals.text,
+    hidden_links: [...signals.hiddenUrls],
+    media:
+      webpageUrl.length > 0
+        ? {
+            type: 'webpage',
+            url: webpageUrl,
+            title: webpageTitle,
+          }
+        : null,
+  };
+}
+
+/**
+ * Converts already-extracted Telegram signals into a Shiome `EntryItem` (or `null` if skipped/filtered).
+ */
+export function parseTelegramSignals(
+  signals: ExtractedTelegramSignals,
   options: TelegramMessageParseOptions,
 ): EntryItem | null {
-  const signals = extractTelegramSignals(msg);
-
   if (signals.isService) {
     return null;
   }
@@ -344,4 +378,18 @@ export function parseTelegramMessage(
     published: signals.date.toISOString(),
     refs,
   };
+}
+
+/**
+ * Converts a mtcute `Message` into a Shiome `EntryItem` (or `null` if skipped/filtered).
+ * - Preserves pure-text messages (`includeTextOnly: true` by default).
+ * - Extracts hidden links, plain URLs, webpage previews, inline buttons, tags, and rating clues.
+ * - Strictly separates direct strong keys (`ref.key`) from relay URLs (`metadata.relay_urls`).
+ * - Keeps `ref.id = 'main'` stable for single-work / no-key posts so subsequent edits adding a link merge cleanly.
+ */
+export function parseTelegramMessage(
+  msg: Message,
+  options: TelegramMessageParseOptions,
+): EntryItem | null {
+  return parseTelegramSignals(extractTelegramSignals(msg), options);
 }

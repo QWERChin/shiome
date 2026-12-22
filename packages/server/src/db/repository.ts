@@ -3831,12 +3831,15 @@ export class ShiomeRepository {
     if (search) {
       whereClauses.push(`(
         instr(lower(r.title), lower(?)) > 0 OR
+        (r.key_namespace IN ('av.code', 'fc2.ppv') AND instr(lower(r.key_value), lower(?)) > 0) OR
+        (json_type(r.metadata_json, '$.code') = 'text' AND
+         instr(lower(json_extract(r.metadata_json, '$.code')), lower(?)) > 0) OR
         (json_type(r.metadata_json, '$.series_title') = 'text' AND
          instr(lower(json_extract(r.metadata_json, '$.series_title')), lower(?)) > 0) OR
         (json_type(r.metadata_json, '$.original_title') = 'text' AND
          instr(lower(json_extract(r.metadata_json, '$.original_title')), lower(?)) > 0)
       )`);
-      params.push(search, search, search);
+      params.push(search, search, search, search, search);
     }
     const from = `FROM hits h
       JOIN queries q ON q.id = h.query_id
@@ -3853,7 +3856,7 @@ export class ShiomeRepository {
        ), page AS (
          SELECT id FROM matched GROUP BY id ORDER BY first_seen_at DESC, id DESC LIMIT ? OFFSET ?
        )
-       SELECT m.id, m.baseline, m.read_at, m.query_id, r.title, r.metadata_json, e.published
+       SELECT m.id, m.baseline, m.read_at, m.query_id, r.title, r.metadata_json, r.key_namespace, r.key_value, e.published
        FROM page p JOIN matched m ON m.id = p.id
        JOIN refs r ON r.id = m.ref_id
        JOIN entries e ON e.id = r.entry_id
@@ -3865,6 +3868,8 @@ export class ShiomeRepository {
       query_id: number;
       title: string;
       metadata_json: string | null;
+      key_namespace: string | null;
+      key_value: string | null;
       published: string | null;
     }>;
 
@@ -3882,9 +3887,27 @@ export class ShiomeRepository {
       }
       const raw = parseJsonObject(row.metadata_json);
       const metadata: JsonObject = {};
-      for (const key of ['series_title', 'original_title', 'unit_kind', 'chapter', 'volume', 'language', 'rank']) {
+      for (const key of [
+        'series_title', 'original_title', 'unit_kind', 'chapter', 'volume', 'language', 'rank',
+        'code', 'cid', 'release_date', 'rating', 'rating_count', 'review_count',
+        'maker', 'label', 'series', 'floor',
+      ]) {
         const value = raw?.[key];
         if (typeof value === 'string' || typeof value === 'number') metadata[key] = value;
+      }
+      for (const key of ['actresses', 'actors', 'tags', 'genres']) {
+        const value = raw?.[key];
+        if (Array.isArray(value)) {
+          const clean = value.filter((v): v is string => typeof v === 'string' && v.length > 0).slice(0, 50);
+          if (clean.length > 0) metadata[key] = clean;
+        }
+      }
+      if (row.key_namespace === 'av.code' && row.key_value) {
+        metadata.work_key = `av.code:${row.key_value}`;
+        if (typeof metadata.code !== 'string') metadata.code = row.key_value;
+      } else if (row.key_namespace === 'fc2.ppv' && row.key_value) {
+        metadata.work_key = `fc2.ppv:${row.key_value}`;
+        if (typeof metadata.code !== 'string') metadata.code = `FC2-PPV-${row.key_value}`;
       }
       item.hits.push({
         query_id: row.query_id,

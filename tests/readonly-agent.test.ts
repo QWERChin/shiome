@@ -169,4 +169,62 @@ describe('agent read-only views', () => {
     expect((await get('inbox?source_id=suwayomi&query_id=' + channel)).statusCode).toBe(404);
     expect((await get('inbox?source_id=unknown')).statusCode).toBe(404);
   });
+
+  it('projects structured AV fields and av.code keys while still stripping URLs, vids, and nested objects', async () => {
+    const avSub = app.repo.createSubscription({
+      name: 'private av sub',
+      interval_s: 3600,
+      queries: [
+        { source_id: 'fanza', kind: 'ranking', params: { floor: 'av', term: 'weekly', limit_pages: 1 } },
+      ],
+    });
+    const fanzaQ = avSub.queries[0]!.id;
+    commit(fanzaQ, [
+      {
+        id: 'fanza:av:snos00525',
+        published: '2026-12-15',
+        refs: [{
+          id: 'main',
+          title: 'Sample AV Release',
+          key: { namespace: 'av.code', value: 'SNOS-525' },
+          metadata: {
+            cid: 'snos00525',
+            release_date: '2026-12-15',
+            rank: 1,
+            rating: 4.5,
+            review_count: 120,
+            maker: 'S1 NO.1 STYLE',
+            label: 'S1',
+            series: 'Demo Series',
+            floor: 'av',
+            actresses: ['瀬戸環奈', { nested: 'private' } as unknown as string, ''],
+            genres: ['単体作品', 'ハイビジョン'],
+            url: 'https://private.invalid/snos00525',
+            vid: 'private-vid',
+          },
+        }],
+      },
+    ]);
+
+    const res = await get('inbox?source_id=fanza&filter=all&search=snos-525');
+    expect(res.statusCode).toBe(200);
+    expect(res.payload).not.toContain('private');
+    const data: ReadonlyInboxResponse = res.json();
+    expect(data.total).toBe(1);
+    expect(data.items[0]!.hits[0]!.metadata).toEqual({
+      cid: 'snos00525',
+      code: 'SNOS-525',
+      work_key: 'av.code:SNOS-525',
+      release_date: '2026-12-15',
+      rank: 1,
+      rating: 4.5,
+      review_count: 120,
+      maker: 'S1 NO.1 STYLE',
+      label: 'S1',
+      series: 'Demo Series',
+      floor: 'av',
+      actresses: ['瀬戸環奈'],
+      genres: ['単体作品', 'ハイビジョン'],
+    });
+  });
 });
